@@ -1,0 +1,18 @@
+{
+  "Title": "The Sims 4",
+  "Type": "addon",
+  "Org": "local",
+  "Ident": "sims4",
+  "Schema": 1,
+  "IncludeSourceFiles": false,
+  "PublishUsedAssetsOnly": false,
+  "PackageReferences": [],
+  "Mounts": [
+    "sims4"
+  ],
+  "IsStandaloneOnly": false,
+  "Metadata": {
+    "ParentPackage": "facepunch.sandbox",
+    "StartupScene": "scenes/sandbox.scene"
+  }
+}
