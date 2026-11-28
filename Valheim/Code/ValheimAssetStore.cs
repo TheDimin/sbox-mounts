@@ -1,5 +1,5 @@
-using Sandbox.Mounting.Valheim.Unity;
-using Sandbox.Mounting.Valheim.Unity.Serialized;
+using Sandbox.Mounting.Unity;
+using Sandbox.Mounting.Unity.Serialized;
 
 namespace Sandbox.Mounting.Valheim;
 
@@ -63,7 +63,7 @@ internal sealed class ValheimAssetStore : IDisposable
 		string relativeBundles = manifest.BundlesDirectory.Replace( '/', Path.DirectorySeparatorChar );
 		_bundlesDirectory = CombineLocal( softReferenceDirectory, relativeBundles );
 		if ( _bundlesDirectory is null )
-			throw new InvalidDataException( "The SoftRef bundle directory escapes the Valheim data directory." );
+			throw new InvalidDataException( "The bundle directory escapes the installation data directory." );
 		Identity = Interlocked.Increment( ref _nextIdentity );
 		_manifest = manifest;
 		_lifetimeCancellation = lifetimeCancellation;
@@ -449,7 +449,7 @@ internal sealed class ValheimAssetStore : IDisposable
 			return null;
 
 		string normalized = string.Join( "/", path.Split( '/', StringSplitOptions.RemoveEmptyEntries ).Where( segment => segment != "." ) );
-		return normalized.Length == 0 ? root : $"{root}/{normalized}";
+		return normalized.Length == 0 ? root : $"{root.TrimEnd( '/' )}/{normalized}";
 	}
 
 	private static string NormalizeAssetPath( string path ) => path.Replace( '\\', '/' ).TrimStart( '/' );

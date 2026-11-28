@@ -1,5 +1,5 @@
-using Sandbox.Mounting.Valheim.Unity;
-using Sandbox.Mounting.Valheim.Unity.Serialized;
+using Sandbox.Mounting.Unity;
+using Sandbox.Mounting.Unity.Serialized;
 
 namespace Sandbox.Mounting.Valheim;
 

@@ -1,14 +1,15 @@
 #nullable enable
 
-namespace Sandbox.Mounting.Valheim.Unity.Serialized;
+namespace Sandbox.Mounting.Unity.Serialized;
 
 /// <summary>
-/// Reader for Unity SerializedFile format 22. Asset payloads remain in the backing source and are
+/// Reader for Unity SerializedFile formats 20 through 22. Asset payloads remain in the backing source and are
 /// exposed as independent bounded readers.
 /// </summary>
 internal sealed class SerializedFile : IDisposable
 {
-	private const uint SupportedVersion = 22;
+	private const uint LargeFileVersion = 22;
+	private const int LegacyHeaderByteCount = 20;
 	private const int MaximumTypeCount = 1_000_000;
 	private const int MaximumTypeTreeNodeCount = 4_000_000;
 	private const int MaximumObjectCount = 16_000_000;
@@ -16,7 +17,6 @@ internal sealed class SerializedFile : IDisposable
 	private const int MaximumStringBufferSize = 512 * 1024 * 1024;
 	private const int MaximumMetadataByteCount = 256 * 1024 * 1024;
 	private const int MaximumBufferedObjectByteCount = 64 * 1024 * 1024;
-	private const int FixedHeaderByteCount = 48;
 
 	private static readonly byte[] CommonTypeTreeStrings = Encoding.UTF8.GetBytes(
 		"AABB\0AnimationClip\0AnimationCurve\0AnimationState\0Array\0Base\0BitField\0bitset\0bool\0char\0" +
@@ -149,27 +149,27 @@ internal sealed class SerializedFile : IDisposable
 
 	private static SerializedFileHeader ReadHeader( IRandomAccessDataSource source )
 	{
-		if ( source.Length < FixedHeaderByteCount )
-			throw new InvalidDataException( "Serialized file is too short for a format-22 header." );
+		if ( source.Length < LegacyHeaderByteCount )
+			throw new InvalidDataException( "Serialized file is too short for its header." );
 
-		byte[] bytes = new byte[FixedHeaderByteCount];
-		source.ReadExactly( 0, bytes );
-		using var bufferedSource = new BufferedWindowDataSource( bytes, 0 );
-		var reader = new SerializedEndianReader( bufferedSource, 0, bytes.Length, true );
-		_ = reader.ReadUInt32(); // Legacy metadata size, zero for large files.
-		_ = reader.ReadUInt32(); // Legacy file size, zero for large files.
+		var reader = new SerializedEndianReader( source, 0, source.Length, true );
+		var metadataSize = reader.ReadUInt32();
+		long fileSize = reader.ReadUInt32();
 		var version = reader.ReadUInt32();
-		_ = reader.ReadUInt32(); // Legacy data offset, zero for large files.
+		long dataOffset = reader.ReadUInt32();
 		var bigEndian = reader.ReadBoolean();
 		reader.Skip( 3 );
 
-		if ( version != SupportedVersion )
-			throw new NotSupportedException( $"Unity SerializedFile version {version} is not supported; expected {SupportedVersion}." );
+		if ( version is < 20 or > LargeFileVersion )
+			throw new NotSupportedException( $"Unity SerializedFile version {version} is not supported; expected 20, 21, or 22." );
 
-		var metadataSize = reader.ReadUInt32();
-		var fileSize = reader.ReadInt64();
-		var dataOffset = reader.ReadInt64();
-		reader.Skip( 8 );
+		if ( version == LargeFileVersion )
+		{
+			metadataSize = reader.ReadUInt32();
+			fileSize = reader.ReadInt64();
+			dataOffset = reader.ReadInt64();
+			reader.Skip( 8 );
+		}
 
 		if ( fileSize < reader.Position || fileSize > source.Length )
 			throw new InvalidDataException( $"Serialized file declares invalid file size {fileSize} for a {source.Length}-byte source." );
@@ -200,16 +200,16 @@ internal sealed class SerializedFile : IDisposable
 		var typeCount = ReadCount( reader, "serialized type", MaximumTypeCount, 23 );
 		var types = new SerializedType[typeCount];
 		for ( int i = 0; i < types.Length; ++i )
-			types[i] = ReadType( reader, hasTypeTree, false );
+			types[i] = ReadType( reader, header.Version, hasTypeTree, false );
 
-		var objectCount = ReadCount( reader, "object", MaximumObjectCount, 24 );
+		var objectCount = ReadCount( reader, "object", MaximumObjectCount, header.Version == LargeFileVersion ? 24 : 20 );
 		reader.Align();
 		var objects = new SerializedObjectInfo[objectCount];
 		for ( int i = 0; i < objects.Length; ++i )
 		{
 			reader.Align();
 			var pathId = reader.ReadInt64();
-			var byteOffset = reader.ReadInt64();
+			long byteOffset = header.Version == LargeFileVersion ? reader.ReadInt64() : reader.ReadUInt32();
 			var byteSize = reader.ReadUInt32();
 			var typeIndex = reader.ReadInt32();
 
@@ -253,7 +253,7 @@ internal sealed class SerializedFile : IDisposable
 		var referenceTypeCount = ReadCount( reader, "reference type", MaximumTypeCount, 23 );
 		var referenceTypes = new SerializedType[referenceTypeCount];
 		for ( int i = 0; i < referenceTypes.Length; ++i )
-			referenceTypes[i] = ReadType( reader, hasTypeTree, true );
+			referenceTypes[i] = ReadType( reader, header.Version, hasTypeTree, true );
 
 		var userInformation = reader.ReadNullTerminatedUtf8();
 
@@ -271,7 +271,7 @@ internal sealed class SerializedFile : IDisposable
 		};
 	}
 
-	private static SerializedType ReadType( SerializedEndianReader reader, bool hasTypeTree, bool isReferenceType )
+	private static SerializedType ReadType( SerializedEndianReader reader, uint version, bool hasTypeTree, bool isReferenceType )
 	{
 		var classId = reader.ReadInt32();
 		var isStripped = reader.ReadBoolean();
@@ -325,14 +325,14 @@ internal sealed class SerializedFile : IDisposable
 
 			tree = new SerializedTypeTree( nodes, stringBuffer );
 
-			if ( isReferenceType )
+			if ( version >= 21 && isReferenceType )
 			{
 				referenceType = new SerializedReferenceType(
 					reader.ReadNullTerminatedUtf8(),
 					reader.ReadNullTerminatedUtf8(),
 					reader.ReadNullTerminatedUtf8() );
 			}
-			else
+			else if ( version >= 21 )
 			{
 				var dependencyCount = ReadCount( reader, "type dependency", MaximumReferenceCount, sizeof(int) );
 				var values = new int[dependencyCount];

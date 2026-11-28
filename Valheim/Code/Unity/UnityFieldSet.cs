@@ -1,6 +1,6 @@
-using Sandbox.Mounting.Valheim.Unity.Serialized;
+using Sandbox.Mounting.Unity.Serialized;
 
-namespace Sandbox.Mounting.Valheim.Unity;
+namespace Sandbox.Mounting.Unity;
 
 internal readonly struct UnityFieldSet
 {

@@ -1,6 +1,6 @@
 #nullable enable
 
-namespace Sandbox.Mounting.Valheim.Unity.Serialized;
+namespace Sandbox.Mounting.Unity.Serialized;
 
 /// <summary>
 /// Bounds-checked, position-independent reader over a window in a Unity data source.

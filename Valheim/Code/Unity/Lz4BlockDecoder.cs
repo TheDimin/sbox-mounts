@@ -1,4 +1,4 @@
-namespace Sandbox.Mounting.Valheim.Unity;
+namespace Sandbox.Mounting.Unity;
 
 /// <summary>
 /// Checked decoder for the raw LZ4 blocks stored by UnityFS. LZ4HC changes only encoding quality,

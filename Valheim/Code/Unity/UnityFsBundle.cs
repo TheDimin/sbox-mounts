@@ -1,8 +1,7 @@
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.Text;
 
-namespace Sandbox.Mounting.Valheim.Unity;
+namespace Sandbox.Mounting.Unity;
 
 [Flags]
 internal enum UnityFsArchiveFlags : uint
@@ -35,7 +34,7 @@ internal enum UnityFsDirectoryFlags : uint
 internal readonly record struct UnityFsDirectoryEntry( string Path, long Offset, long Size, UnityFsDirectoryFlags Flags );
 
 /// <summary>
-/// Parsed UnityFS v8 archive. Directory entries are exposed as seekable views over the logical
+/// Parsed UnityFS v6–v8 archive. Directory entries are exposed as seekable views over the logical
 /// concatenation of decompressed blocks; opening an entry does not decompress any block.
 /// </summary>
 internal sealed class UnityFsBundle : IDisposable
@@ -50,8 +49,8 @@ internal sealed class UnityFsBundle : IDisposable
 	private readonly record struct Block(
 		long VirtualOffset,
 		long PhysicalOffset,
-		int UncompressedSize,
-		int CompressedSize,
+		long UncompressedSize,
+		long CompressedSize,
 		ushort Flags );
 
 	private readonly IRandomAccessDataSource _source;
@@ -105,11 +104,14 @@ internal sealed class UnityFsBundle : IDisposable
 		}
 	}
 
-	public static UnityFsBundle Open( BaseFileSystem files, string path, UnityBlockCache cache = null )
+	public static UnityFsBundle Open( BaseFileSystem files, string path, UnityBlockCache cache = null ) =>
+		Open( files.OpenRead( path ), path, cache );
+
+	public static UnityFsBundle Open( Stream stream, string path, UnityBlockCache cache = null )
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace( path );
 
-		FileRandomAccessDataSource source = new( files.OpenRead( path ) );
+		FileRandomAccessDataSource source = new( stream );
 		bool ownsCache = cache is null;
 		cache ??= new UnityBlockCache();
 
@@ -218,10 +220,18 @@ internal sealed class UnityFsBundle : IDisposable
 		{
 			int blockIndex = FindBlock( offset );
 			Block block = _blocks[blockIndex];
-			int offsetInBlock = checked((int)(offset - block.VirtualOffset));
-			int bytesToCopy = Math.Min( destination.Length - destinationOffset, block.UncompressedSize - offsetInBlock );
-			ReadOnlyMemory<byte> blockData = GetBlock( blockIndex );
-			blockData.Span.Slice( offsetInBlock, bytesToCopy ).CopyTo( destination[destinationOffset..] );
+			long offsetInBlock = offset - block.VirtualOffset;
+			int bytesToCopy = (int)Math.Min( destination.Length - destinationOffset, block.UncompressedSize - offsetInBlock );
+			Span<byte> target = destination.Slice( destinationOffset, bytesToCopy );
+			if ( block.UncompressedSize > Math.Min( _cache.Capacity, MaxBlockBytes ) &&
+				(block.Flags & (ushort)UnityFsArchiveFlags.CompressionMask) == (ushort)UnityCompressionType.None )
+			{
+				_source.ReadExactly( checked(block.PhysicalOffset + offsetInBlock), target );
+			}
+			else
+			{
+				GetBlock( blockIndex ).Span.Slice( (int)offsetInBlock, bytesToCopy ).CopyTo( target );
+			}
 			offset += bytesToCopy;
 			destinationOffset += bytesToCopy;
 		}
@@ -243,18 +253,12 @@ internal sealed class UnityFsBundle : IDisposable
 		Block block = _blocks[index];
 		return _cache.GetOrAdd(
 			new UnityBlockCacheKey( _cacheId, index ),
-			block.UncompressedSize,
+			checked((int)block.UncompressedSize),
 			() =>
 			{
-				Stopwatch watch = ValheimDiagnostics.Enabled ? Stopwatch.StartNew() : null;
 				UnityCompressionType compression = (UnityCompressionType)(block.Flags & (ushort)UnityFsArchiveFlags.CompressionMask);
-				ValheimDiagnostics.Trace( "block-decompress",
-					$"bundle='{_cacheId}', block={index}, physical_offset={block.PhysicalOffset}, compressed_bytes={block.CompressedSize}, uncompressed_bytes={block.UncompressedSize}, compression={compression} begin" );
-				byte[] compressed = ReadBytes( _source, block.PhysicalOffset, block.CompressedSize, MaxBlockBytes, $"block {index}" );
-				byte[] decompressed = Decompress( compressed, block.UncompressedSize, compression, $"block {index}" );
-				watch?.Stop();
-				ValheimDiagnostics.Trace( "block-decompress",
-					$"bundle='{_cacheId}', block={index}, elapsed_ms={(watch?.Elapsed.TotalMilliseconds ?? 0):F2} end" );
+				byte[] compressed = ReadBytes( _source, block.PhysicalOffset, checked((int)block.CompressedSize), MaxBlockBytes, $"block {index}" );
+				byte[] decompressed = Decompress( compressed, checked((int)block.UncompressedSize), compression, $"block {index}" );
 				return decompressed;
 			} );
 	}
@@ -319,8 +323,8 @@ internal sealed class UnityFsBundle : IDisposable
 
 	private static void ValidateHeader( Header header, long physicalSize )
 	{
-		if ( header.FormatVersion != 8 )
-			throw new NotSupportedException( $"UnityFS format {header.FormatVersion} is unsupported; expected version 8." );
+		if ( header.FormatVersion is < 6 or > 8 )
+			throw new NotSupportedException( $"UnityFS format {header.FormatVersion} is unsupported; expected version 6, 7, or 8." );
 		if ( header.BundleSize <= 0 || header.BundleSize > physicalSize )
 			throw new InvalidDataException( $"UnityFS declares size {header.BundleSize}, but the source contains {physicalSize} bytes." );
 		if ( header.HeaderEnd > header.BundleSize )
@@ -352,15 +356,17 @@ internal sealed class UnityFsBundle : IDisposable
 
 		for ( int i = 0; i < blocks.Length; ++i )
 		{
-			int uncompressedSize = ReadBoundedUInt32( cursor.ReadUInt32BigEndian(), MaxBlockBytes, $"block {i} uncompressed size" );
-			int compressedSize = ReadBoundedUInt32( cursor.ReadUInt32BigEndian(), MaxBlockBytes, $"block {i} compressed size" );
+			long uncompressedSize = cursor.ReadUInt32BigEndian();
+			long compressedSize = cursor.ReadUInt32BigEndian();
 			ushort flags = cursor.ReadUInt16BigEndian();
 			if ( uncompressedSize == 0 || compressedSize == 0 )
 				throw new InvalidDataException( $"UnityFS block {i} has an empty compressed or uncompressed size." );
 
 			UnityCompressionType compression = (UnityCompressionType)(flags & (ushort)UnityFsArchiveFlags.CompressionMask);
-			if ( compression is not UnityCompressionType.None and not UnityCompressionType.Lz4 and not UnityCompressionType.Lz4Hc )
+			if ( compression is not UnityCompressionType.None and not UnityCompressionType.Lzma and not UnityCompressionType.Lz4 and not UnityCompressionType.Lz4Hc )
 				throw new NotSupportedException( $"UnityFS block {i} uses unsupported compression mode {(ushort)compression}." );
+			if ( compression != UnityCompressionType.None && (uncompressedSize > MaxBlockBytes || compressedSize > MaxBlockBytes) )
+				throw new NotSupportedException( $"UnityFS compressed block {i} ({compressedSize} to {uncompressedSize} bytes, {compression}) exceeds the {MaxBlockBytes}-byte limit." );
 			if ( compression == UnityCompressionType.None && compressedSize != uncompressedSize )
 				throw new InvalidDataException( $"Uncompressed UnityFS block {i} has mismatched sizes." );
 
@@ -392,12 +398,14 @@ internal sealed class UnityFsBundle : IDisposable
 		return new Metadata( blocks, entries, virtualOffset, physicalOffset - dataOffset );
 	}
 
-	private static byte[] Decompress( ReadOnlySpan<byte> compressed, int uncompressedSize, UnityCompressionType compression, string description )
+	private static byte[] Decompress( byte[] compressed, int uncompressedSize, UnityCompressionType compression, string description )
 	{
 		return compression switch
 		{
-			UnityCompressionType.None when compressed.Length == uncompressedSize => compressed.ToArray(),
+			UnityCompressionType.None when compressed.Length == uncompressedSize => compressed,
 			UnityCompressionType.None => throw new InvalidDataException( $"Uncompressed UnityFS {description} has mismatched sizes." ),
+			UnityCompressionType.Lzma when compressed.Length >= 5 => LzmaDecoder.Decode( compressed, 5, uncompressedSize, compressed.AsSpan( 0, 5 ) ),
+			UnityCompressionType.Lzma => throw new InvalidDataException( $"Truncated UnityFS LZMA properties in {description}." ),
 			UnityCompressionType.Lz4 or UnityCompressionType.Lz4Hc => Lz4BlockDecoder.Decode( compressed, uncompressedSize ),
 			_ => throw new NotSupportedException( $"UnityFS {description} uses unsupported compression mode {(ushort)compression}." )
 		};

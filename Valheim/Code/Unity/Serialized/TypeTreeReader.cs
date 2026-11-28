@@ -1,6 +1,6 @@
 #nullable enable
 
-namespace Sandbox.Mounting.Valheim.Unity.Serialized;
+namespace Sandbox.Mounting.Unity.Serialized;
 
 internal enum TypeTreeValueKind
 {

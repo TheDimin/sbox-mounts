@@ -8,7 +8,9 @@
   "PublishUsedAssetsOnly": false,
   "PackageReferences": [],
   "Mounts": [
-    "valheim"
+    "valheim",
+    "rust",
+    "kerbalspaceprogram"
   ],
   "IsStandaloneOnly": false,
   "Metadata": {

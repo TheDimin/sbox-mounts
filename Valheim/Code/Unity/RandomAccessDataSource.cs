@@ -1,4 +1,4 @@
-namespace Sandbox.Mounting.Valheim.Unity;
+namespace Sandbox.Mounting.Unity;
 
 /// <summary>
 /// A seek-free source used by the Unity readers. Implementations must allow concurrent reads.
