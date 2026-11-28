@@ -1,0 +1,18 @@
+{
+  "Title": "Valheim",
+  "Type": "addon",
+  "Org": "local",
+  "Ident": "valheim",
+  "Schema": 1,
+  "IncludeSourceFiles": false,
+  "PublishUsedAssetsOnly": false,
+  "PackageReferences": [],
+  "Mounts": [
+    "valheim"
+  ],
+  "IsStandaloneOnly": false,
+  "Metadata": {
+    "ParentPackage": "facepunch.sandbox",
+    "StartupScene": "scenes/sandbox.scene"
+  }
+}
