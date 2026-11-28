@@ -13,6 +13,8 @@ public sealed class KerbalSpaceProgramMount : BaseGameMount
 	private ValheimAssetStore _store;
 	private CancellationTokenSource _lifetime;
 
+	internal BaseFileSystem Files => _files;
+
 	public override string Ident => "kerbalspaceprogram";
 	public override string Title => "Kerbal Space Program";
 	public override long? SteamAppId => AppId;
@@ -34,6 +36,12 @@ public sealed class KerbalSpaceProgramMount : BaseGameMount
 			foreach ( ValheimAssetLocation asset in manifest.Assets )
 				context.Add( ResourceType.Texture, asset.VirtualPath,
 					new UnityTextureLoader<KerbalSpaceProgramMount>( asset, _store, _lifetime.Token ) );
+			foreach ( KspPart part in KspPart.Supported )
+			{
+				if ( !_files.FileExists( $"{part.Source}/model.mu" ) || !_files.FileExists( $"{part.Source}/{part.Config}" ) ) continue;
+				context.Add( ResourceType.Model, part.VirtualPath, new KspPartModelLoader( part, _lifetime.Token ) );
+				context.Add( ResourceType.PrefabFile, part.VirtualPath, new KspPartPrefabLoader( part, _lifetime.Token ) );
+			}
 			IsMounted = true;
 			return Task.CompletedTask;
 		}
